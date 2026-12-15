@@ -61,6 +61,7 @@ async fn main() -> anyhow::Result<()> {
     discord::init_bot(&state.config).await?;
 
     let app = Router::new()
+        .route("/health", get("OK (probably)"))
         .merge(downloads::router())
         .route("/generate_invite", get(discord::generate_invite))
         .route("/now_playing", get(lastfm::now_playing))
