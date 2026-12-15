@@ -4,12 +4,11 @@ mod config;
 mod discord;
 mod downloads;
 mod lastfm;
-mod metrics;
 mod util;
 
 use std::sync::{Arc, LazyLock};
 
-use axum::{Router, middleware, routing::get};
+use axum::{Router, routing::get};
 use reqwest::{
     StatusCode,
     header::{HeaderMap, USER_AGENT},
@@ -57,21 +56,9 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let config = envy::from_env::<EnvCfg>()?;
-    let metrics_addr = config.metrics_socket_addr.clone();
-
-    tokio::try_join!(
-        start_main_app(config),
-        metrics::start_metrics_app(metrics_addr)
-    )?;
-
-    tracing::info!("shutting down!");
-
-    Ok(())
-}
-
-async fn start_main_app(config: EnvCfg) -> anyhow::Result<()> {
-    discord::init_bot(&config).await?;
     let state = Arc::new(AppState { config });
+
+    discord::init_bot(&state.config).await?;
 
     let app = Router::new()
         .merge(downloads::router())
@@ -79,7 +66,6 @@ async fn start_main_app(config: EnvCfg) -> anyhow::Result<()> {
         .route("/now_playing", get(lastfm::now_playing))
         .fallback(|| async { (StatusCode::NOT_FOUND, "Not Found") })
         .layer(TraceLayer::new_for_http().on_request(|_: &_, _: &_| {}))
-        .layer(middleware::from_fn(metrics::track))
         .layer(CorsLayer::permissive())
         .with_state(state.clone());
 
@@ -89,6 +75,7 @@ async fn start_main_app(config: EnvCfg) -> anyhow::Result<()> {
     axum::serve(listener, app)
         .with_graceful_shutdown(async {
             signal(SignalKind::terminate()).unwrap().recv().await;
+            tracing::info!("shutting down!");
         })
         .await
         .map_err(anyhow::Error::from)
